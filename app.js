@@ -436,13 +436,14 @@
     const tasks = [
       fetchOverpassPOIs(state.lat, state.lon, radius),
       fetchOverpassSpecializedPOIs(state.lat, state.lon, radius),
+      fetchWikidataArtDecoNouveau(state.lat, state.lon, radius),
       fetchWikipediaGeoPOIs(state.lat, state.lon, radius, "fr"),
     ];
     if (useEn) tasks.push(fetchWikipediaGeoPOIs(state.lat, state.lon, radius, "en"));
     if (useDe) tasks.push(fetchWikipediaGeoPOIs(state.lat, state.lon, radius, "de"));
 
     const results = await Promise.allSettled(tasks);
-    const [osmResult, osmSpecResult, wikiFrResult, ...extraWikiResults] = results;
+    const [osmResult, osmSpecResult, wdArtResult, wikiFrResult, ...extraWikiResults] = results;
 
     const combined = [];
     if (wikiFrResult?.status === "fulfilled") combined.push(...wikiFrResult.value);
@@ -451,6 +452,7 @@
     }
     if (osmResult?.status === "fulfilled") combined.push(...osmResult.value);
     if (osmSpecResult?.status === "fulfilled") combined.push(...osmSpecResult.value);
+    if (wdArtResult?.status === "fulfilled") combined.push(...wdArtResult.value);
 
     state.pois = deduplicatePOIs(combined);
     renderResults();
@@ -562,12 +564,84 @@
         nwr(around:${radius},${lat},${lon})["tourism"="artwork"]["artist_name"];
         nwr(around:${radius},${lat},${lon})["street_art"];
         nwr(around:${radius},${lat},${lon})["mural"];
+        nwr(around:${radius},${lat},${lon})["memorial"="mural"];
+        nwr(around:${radius},${lat},${lon})["name"~"mural",i];
         nwr(around:${radius},${lat},${lon})["artist_name"~"Banksy",i];
       );
       out center tags 250;
     `;
     const data = await runOverpassQuery(query);
     return mapOverpassElements(data, lat, lon, radius);
+  }
+
+  // Requête Wikidata légère dédiée à l'Art déco & Art nouveau (style architectural P149 ou architectes célèbres P84)
+  async function fetchWikidataArtDecoNouveau(lat, lon, radiusMeters) {
+    const radiusKm = Math.max(0.3, radiusMeters / 1000).toFixed(2);
+    const sparql = `
+      SELECT DISTINCT ?place ?placeLabel ?placeDescription ?coord ?styleLabel ?image WHERE {
+        SERVICE wikibase:around {
+          ?place wdt:P625 ?coord .
+          bd:serviceParam wikibase:center "Point(${lon} ${lat})"^^geo:wktLiteral .
+          bd:serviceParam wikibase:radius "${radiusKm}" .
+        }
+        {
+          VALUES ?style { wd:Q34636 wd:Q173782 wd:Q1295040 }
+          ?place wdt:P149 ?style .
+        } UNION {
+          VALUES ?arch { wd:Q316437 wd:Q1379274 wd:Q1606024 wd:Q310599 wd:Q465423 wd:Q214017 wd:Q25328 }
+          ?place wdt:P84 ?arch .
+        }
+        OPTIONAL { ?place wdt:P18 ?image . }
+        SERVICE wikibase:label { bd:serviceParam wikibase:language "fr,en". }
+      }
+      LIMIT 80
+    `;
+
+    const url = `https://query.wikidata.org/sparql?format=json&query=${encodeURIComponent(sparql)}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    const res = await fetch(url, {
+      headers: { Accept: "application/sparql-results+json" },
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+    if (!res.ok) throw new Error("Wikidata ArtDeco/Nouveau unavailable");
+
+    const json = await res.json();
+    const pois = [];
+    for (const row of json.results?.bindings || []) {
+      const wkt = row.coord?.value;
+      const match = wkt && wkt.match(/Point\(([-\d.]+) ([-\d.]+)\)/);
+      if (!match) continue;
+
+      const elLon = Number(match[1]);
+      const elLat = Number(match[2]);
+      const distance = haversineMeters(lat, lon, elLat, elLon);
+      if (distance > radiusMeters) continue;
+
+      const qid = row.place?.value?.split("/").pop();
+      const name = row.placeLabel?.value || qid;
+      const styleLabel = row.styleLabel?.value || "";
+      const desc = row.placeDescription?.value || "";
+
+      pois.push({
+        id: `wd-${qid}`,
+        source: "Wikidata",
+        name,
+        category: "art_deco_nouveau",
+        lat: elLat,
+        lon: elLon,
+        distance,
+        walkMin: Math.max(1, Math.round(distance / WALK_METERS_PER_MIN)),
+        wikidata: qid,
+        imageUrl: row.image?.value || null,
+        subtitle: styleLabel || desc,
+        description: desc,
+        tags: styleLabel ? { "building:architecture": styleLabel } : {},
+        richness: 7 + (row.image ? 1 : 0),
+      });
+    }
+    return pois;
   }
 
   function classifyOsmTags(tags) {
@@ -583,10 +657,10 @@
     if (
       tags.street_art ||
       tags.mural ||
+      tags.memorial === "mural" ||
       /banksy/i.test(tags.artist_name || tags.name || tags.description || "") ||
       /mural|graffiti|street_art|installation|painting/i.test(tags.artwork_type || "") ||
-      (tags.tourism === "artwork" &&
-        (tags.artist_name || /mural|fresque|street art|graffiti/i.test(`${tags.name || ""} ${tags.description || ""}`)))
+      /\bmurals?\b|fresque|street art|graffiti/i.test(`${tags.name || ""} ${tags.description || ""}`)
     ) {
       return "street_art";
     }
@@ -770,7 +844,7 @@
     if (/art déco|art deco|art nouveau|hector guimard|lavirotte|jugendstil|sécession|majorelle/.test(allText)) {
       return "art_deco_nouveau";
     }
-    if (/banksy|street art|graffiti|fresque murale|art urbain/.test(allText)) {
+    if (/banksy|street art|graffiti|fresque murale|art urbain|\bmurals?\b/.test(allText)) {
       return "street_art";
     }
     const head = `${title} ${desc}`.toLowerCase();
@@ -791,22 +865,23 @@
         byKey.set(key, item);
       } else {
         // Fusionner OSM + Wikipédia pour garder la meilleure catégorie et les textes/images
-        const preferOsmCat =
-          item.source === "OpenStreetMap" &&
-          [
-            "museum",
-            "church",
-            "fountain",
-            "art_deco_nouveau",
-            "street_art",
-            "industrial",
-            "archaeology",
-            "memory_plaque",
-          ].includes(item.category);
+        const preferSpecializedCat =
+          (item.source === "Wikidata" && item.category === "art_deco_nouveau") ||
+          (item.source === "OpenStreetMap" &&
+            [
+              "museum",
+              "church",
+              "fountain",
+              "art_deco_nouveau",
+              "street_art",
+              "industrial",
+              "archaeology",
+              "memory_plaque",
+            ].includes(item.category));
         byKey.set(key, {
           ...existing,
           ...item,
-          category: preferOsmCat ? item.category : existing.category,
+          category: preferSpecializedCat ? item.category : existing.category,
           description: item.description || existing.description,
           subtitle: item.subtitle || existing.subtitle,
           imageUrl: item.imageUrl || existing.imageUrl,
