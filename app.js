@@ -435,13 +435,14 @@
 
     const tasks = [
       fetchOverpassPOIs(state.lat, state.lon, radius),
+      fetchOverpassSpecializedPOIs(state.lat, state.lon, radius),
       fetchWikipediaGeoPOIs(state.lat, state.lon, radius, "fr"),
     ];
     if (useEn) tasks.push(fetchWikipediaGeoPOIs(state.lat, state.lon, radius, "en"));
     if (useDe) tasks.push(fetchWikipediaGeoPOIs(state.lat, state.lon, radius, "de"));
 
     const results = await Promise.allSettled(tasks);
-    const [osmResult, wikiFrResult, ...extraWikiResults] = results;
+    const [osmResult, osmSpecResult, wikiFrResult, ...extraWikiResults] = results;
 
     const combined = [];
     if (wikiFrResult?.status === "fulfilled") combined.push(...wikiFrResult.value);
@@ -449,6 +450,7 @@
       if (r.status === "fulfilled") combined.push(...r.value);
     }
     if (osmResult?.status === "fulfilled") combined.push(...osmResult.value);
+    if (osmSpecResult?.status === "fulfilled") combined.push(...osmSpecResult.value);
 
     state.pois = deduplicatePOIs(combined);
     renderResults();
@@ -465,30 +467,12 @@
     }
   }
 
-  async function fetchOverpassPOIs(lat, lon, radius) {
-    const query = `
-      [out:json][timeout:14];
-      (
-        nwr(around:${radius},${lat},${lon})["tourism"~"^(museum|gallery|artwork|viewpoint|attraction)$"];
-        nwr(around:${radius},${lat},${lon})["amenity"~"^(place_of_worship|fountain|theatre|arts_centre)$"];
-        nwr(around:${radius},${lat},${lon})["historic"~"^(monument|memorial|castle|manor|palace|ruins|archaeological_site|tower|fort|chapel|church|wayside_cross|wayside_shrine|bunker|milestone|railway_station|aqueduct|industrial)$"];
-        nwr(around:${radius},${lat},${lon})["man_made"~"^(lighthouse|tower|windmill|watermill|obelisk)$"];
-        nwr(around:${radius},${lat},${lon})["building:architecture"~"art.?d[eé]co|art.?nouveau|jugendstil|modernisme|secession",i];
-        nwr(around:${radius},${lat},${lon})["architect"~"Guimard|Lavirotte|Sauvage|Perret|Mallet-Stevens|Jourdain|Sédille",i];
-        nwr(around:${radius},${lat},${lon})["artist_name"~"Banksy",i];
-        nwr(around:${radius},${lat},${lon})["artwork_type"~"mural|graffiti|street_art|painting",i];
-        nwr(around:${radius},${lat},${lon})["tourism"="information"]["information"="board"]["name"];
-        nwr(around:${radius},${lat},${lon})["subject:wikidata"];
-      );
-      out center tags 400;
-    `;
-
+  async function runOverpassQuery(query) {
     const endpoints = [
       "https://overpass.kumi.systems/api/interpreter",
       "https://overpass-api.de/api/interpreter",
     ];
 
-    let data = null;
     for (const endpoint of endpoints) {
       try {
         const controller = new AbortController();
@@ -501,18 +485,17 @@
         });
         clearTimeout(timer);
         if (res.ok) {
-          data = await res.json();
-          break;
+          const data = await res.json();
+          if (data && Array.isArray(data.elements)) return data;
         }
       } catch {
         // Essayer le miroir suivant
       }
     }
+    throw new Error("Overpass unavailable");
+  }
 
-    if (!data || !Array.isArray(data.elements)) {
-      throw new Error("Overpass unavailable");
-    }
-
+  function mapOverpassElements(data, lat, lon, radius, forcedCategory = null) {
     const pois = [];
     for (const el of data.elements) {
       const tags = el.tags || {};
@@ -523,7 +506,7 @@
       const name = tags.name || tags["name:fr"] || inferOsmFallbackName(tags);
       if (!name) continue;
 
-      const category = classifyOsmTags(tags);
+      const category = forcedCategory || classifyOsmTags(tags);
       const distance = haversineMeters(lat, lon, elLat, elLon);
       if (distance > radius) continue;
 
@@ -551,6 +534,42 @@
     return pois;
   }
 
+  async function fetchOverpassPOIs(lat, lon, radius) {
+    const query = `
+      [out:json][timeout:14];
+      (
+        nwr(around:${radius},${lat},${lon})["tourism"~"^(museum|gallery|artwork|viewpoint|attraction)$"];
+        nwr(around:${radius},${lat},${lon})["amenity"~"^(place_of_worship|fountain|theatre|arts_centre)$"];
+        nwr(around:${radius},${lat},${lon})["historic"~"^(monument|memorial|castle|manor|palace|ruins|archaeological_site|tower|fort|chapel|church|wayside_cross|wayside_shrine|bunker|milestone|railway_station|aqueduct|industrial)$"];
+        nwr(around:${radius},${lat},${lon})["man_made"~"^(lighthouse|tower|windmill|watermill|obelisk)$"];
+        nwr(around:${radius},${lat},${lon})["tourism"="information"]["information"="board"]["name"];
+        nwr(around:${radius},${lat},${lon})["subject:wikidata"];
+      );
+      out center tags 350;
+    `;
+    const data = await runOverpassQuery(query);
+    return mapOverpassElements(data, lat, lon, radius);
+  }
+
+  // Requête ciblée pour que l'Art déco/Art nouveau et le Street art ne soient jamais noyés par le plafond général
+  async function fetchOverpassSpecializedPOIs(lat, lon, radius) {
+    const query = `
+      [out:json][timeout:14];
+      (
+        nwr(around:${radius},${lat},${lon})["building:architecture"~"art.?d[eé]co|art.?nouveau|jugendstil|modernisme|secession",i];
+        nwr(around:${radius},${lat},${lon})["architect"~"Guimard|Lavirotte|Sauvage|Perret|Mallet-Stevens|Jourdain|Sédille|Horta|Gaudí",i];
+        nwr(around:${radius},${lat},${lon})["tourism"="artwork"]["artwork_type"~"mural|graffiti|street_art|painting",i];
+        nwr(around:${radius},${lat},${lon})["tourism"="artwork"]["artist_name"];
+        nwr(around:${radius},${lat},${lon})["street_art"];
+        nwr(around:${radius},${lat},${lon})["mural"];
+        nwr(around:${radius},${lat},${lon})["artist_name"~"Banksy",i];
+      );
+      out center tags 250;
+    `;
+    const data = await runOverpassQuery(query);
+    return mapOverpassElements(data, lat, lon, radius);
+  }
+
   function classifyOsmTags(tags) {
     if (
       /art.?d[eé]co|art.?nouveau|jugendstil|modernisme|secession/i.test(
@@ -562,10 +581,12 @@
       return "art_deco_nouveau";
     }
     if (
+      tags.street_art ||
+      tags.mural ||
       /banksy/i.test(tags.artist_name || tags.name || tags.description || "") ||
       /mural|graffiti|street_art|installation|painting/i.test(tags.artwork_type || "") ||
       (tags.tourism === "artwork" &&
-        /mural|fresque|street art|graffiti/i.test(`${tags.name || ""} ${tags.description || ""}`))
+        (tags.artist_name || /mural|fresque|street art|graffiti/i.test(`${tags.name || ""} ${tags.description || ""}`)))
     ) {
       return "street_art";
     }
@@ -617,6 +638,12 @@
   }
 
   function inferOsmFallbackName(tags) {
+    if (tags.street_art || tags.mural || tags.artwork_type === "mural" || tags.artwork_type === "graffiti") {
+      return tags.artist_name ? `Œuvre de ${tags.artist_name}` : "Œuvre de street art";
+    }
+    if (tags["building:architecture"]) {
+      return `Immeuble (${tags["building:architecture"].replace(/_/g, " ")})`;
+    }
     if (tags.amenity === "fountain") return "Fontaine";
     if (tags.tourism === "viewpoint") return "Point de vue";
     if (tags.memorial === "plaque") return "Plaque commémorative";
@@ -663,6 +690,15 @@
       const desc = page.description || "";
       const extract = page.extract || "";
       const category = classifyWikipediaPage(title, desc, extract);
+
+      // Exclure les rues, quartiers et communes banals sans intérêt patrimonial spécifique
+      const isPlainStreetOrArea =
+        /^(voie |rue |avenue |boulevard |impasse |passage |allée |quai |place |street in |road in |square in |quartier |commune |canton |arrondissement )/i.test(
+          desc
+        ) ||
+        /^(rue |avenue |boulevard |impasse |allée |quai )/i.test(title);
+      if (isPlainStreetOrArea && category === "architecture") continue;
+
       const qid = page.pageprops?.wikibase_item || null;
       const langBonus = lang === "fr" ? 2 : 0;
 
