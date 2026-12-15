@@ -436,13 +436,14 @@
     const tasks = [
       fetchAllOverpassPOIs(state.lat, state.lon, radius),
       fetchWikidataArtDecoNouveau(state.lat, state.lon, radius),
+      fetchMerimeePOIs(state.lat, state.lon, radius),
       fetchWikipediaGeoPOIs(state.lat, state.lon, radius, "fr"),
     ];
     if (useEn) tasks.push(fetchWikipediaGeoPOIs(state.lat, state.lon, radius, "en"));
     if (useDe) tasks.push(fetchWikipediaGeoPOIs(state.lat, state.lon, radius, "de"));
 
     const results = await Promise.allSettled(tasks);
-    const [osmResult, wdArtResult, wikiFrResult, ...extraWikiResults] = results;
+    const [osmResult, wdArtResult, merimeeResult, wikiFrResult, ...extraWikiResults] = results;
 
     const combined = [];
     if (wikiFrResult?.status === "fulfilled") combined.push(...wikiFrResult.value);
@@ -451,6 +452,7 @@
     }
     if (osmResult?.status === "fulfilled") combined.push(...osmResult.value);
     if (wdArtResult?.status === "fulfilled") combined.push(...wdArtResult.value);
+    if (merimeeResult?.status === "fulfilled") combined.push(...merimeeResult.value);
 
     state.pois = deduplicatePOIs(combined);
     renderResults();
@@ -661,6 +663,107 @@
         description: desc,
         tags: styleLabel ? { "building:architecture": styleLabel } : {},
         richness: 7 + (row.image ? 1 : 0),
+      });
+    }
+    return pois;
+  }
+
+  // Base Mérimée (Monuments Historiques de France) via l'API Tabulaire data.gouv.fr (CORS-compatible)
+  const MERIMEE_RESOURCE_ID = "3a52af4a-f9da-4dcc-8110-b07774dfb3bc";
+
+  async function fetchMerimeePOIs(lat, lon, radiusMeters) {
+    // Vérifier rapidement si on est dans la zone France métropolitaine
+    if (lat < 41.2 || lat > 51.3 || lon < -5.5 || lon > 9.8) {
+      return [];
+    }
+
+    const revUrl = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}&zoom=14&accept-language=fr`;
+    const revRes = await fetch(revUrl);
+    if (!revRes.ok) return [];
+    const rev = await revRes.json();
+    if (rev.address?.country_code !== "fr") return [];
+
+    const addr = rev.address || {};
+    const city = addr.city || addr.town || addr.village || addr.municipality || "";
+    if (!city) return [];
+
+    let communeFilter = city;
+    if (/^(Paris|Lyon|Marseille)$/i.test(city) && addr.suburb) {
+      const arrMatch = addr.suburb.match(/(\d+(?:er|e))/i);
+      if (arrMatch) {
+        communeFilter = `${city} ${arrMatch[1]}`;
+      }
+    }
+
+    const url =
+      `https://tabular-api.data.gouv.fr/api/resources/${MERIMEE_RESOURCE_ID}/data/` +
+      `?Commune_forme_editoriale__contains=${encodeURIComponent(communeFilter)}&page_size=200`;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    const res = await fetch(url, { signal: controller.signal });
+    clearTimeout(timer);
+    if (!res.ok) throw new Error("Merimee tabular API unavailable");
+
+    const json = await res.json();
+    const pois = [];
+    for (const row of json.data || []) {
+      const coordStr = row.coordonnees_au_format_WGS84 || "";
+      const parts = coordStr.split(",").map((s) => Number(s.trim()));
+      if (parts.length !== 2 || Number.isNaN(parts[0]) || Number.isNaN(parts[1])) continue;
+
+      const [elLat, elLon] = parts;
+      const distance = haversineMeters(lat, lon, elLat, elLon);
+      if (distance > radiusMeters) continue;
+
+      const rawTitle = row.Titre_editorial_de_la_notice || row.Denomination_de_l_edifice || "Monument historique";
+      const address = row.Adresse_forme_editoriale || "";
+      const name =
+        /^(Immeuble|Maison|Hôtel|Ancien hôtel)$/i.test(rawTitle.trim()) && address
+          ? `${rawTitle} — ${address}`
+          : rawTitle;
+
+      const hist = row.Historique || "";
+      const desc = row.Description_de_l_edifice || "";
+      const datation =
+        row.Datation_de_l_edifice || row.Siecle_de_campagne_principale_de_construction || "";
+      const author = row.Auteur_de_l_edifice || "";
+      const persons = row.Personnes_liees_a_l_edifice || "";
+      const protection = row.Date_et_typologie_de_la_protection || row.Nature_de_la_protection || "Monument historique";
+      const ref = row.Reference || "";
+
+      const fullText = `${name} ${row.Denomination_de_l_edifice || ""} ${author} ${datation} ${hist} ${desc}`.toLowerCase();
+      let category = classifyWikipediaPage(name, datation, `${hist} ${desc}`);
+      if (persons && category === "architecture") category = "person_house";
+      if (/192\d|193\d|190\d|191\d|art déco|art deco|art nouveau|guimard|lavirotte|sauvage|perret|mallet-stevens/i.test(fullText)) {
+        if (/art déco|art deco|art nouveau|guimard|lavirotte|sauvage|perret|mallet-stevens/i.test(fullText)) {
+          category = "art_deco_nouveau";
+        }
+      }
+
+      const combinedDesc = [hist, desc].filter(Boolean).join("\n\n");
+      const subtitleParts = [datation, protection].filter(Boolean);
+
+      pois.push({
+        id: `merimee-${ref || row.__id}`,
+        source: "Base Mérimée",
+        name,
+        category,
+        lat: elLat,
+        lon: elLon,
+        distance,
+        walkMin: Math.max(1, Math.round(distance / WALK_METERS_PER_MIN)),
+        merimeeUrl: ref ? `https://pop.culture.gouv.fr/notice/merimee/${encodeURIComponent(ref)}` : null,
+        subtitle: subtitleParts.join(" · "),
+        description: combinedDesc,
+        tags: {
+          architect: author,
+          start_date: datation,
+          personnalite: persons,
+          heritage: protection,
+          "addr:street": address,
+        },
+        richness: 6 + (combinedDesc ? 2 : 0) + (author ? 1 : 0),
       });
     }
     return pois;
@@ -1112,6 +1215,11 @@
     if (poi.wikidata) {
       detailLinks.appendChild(
         createExternalLink("🔗 Fiche Wikidata", `https://www.wikidata.org/wiki/${poi.wikidata}`)
+      );
+    }
+    if (poi.merimeeUrl) {
+      detailLinks.appendChild(
+        createExternalLink("🏛️ Base Mérimée (POP)", poi.merimeeUrl)
       );
     }
     detailLinks.appendChild(
