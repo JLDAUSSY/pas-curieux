@@ -473,10 +473,10 @@
         nwr(around:${radius},${lat},${lon})["amenity"~"^(place_of_worship|fountain|theatre|arts_centre)$"];
         nwr(around:${radius},${lat},${lon})["historic"~"^(monument|memorial|castle|manor|palace|ruins|archaeological_site|tower|fort|chapel|church|wayside_cross|wayside_shrine|bunker|milestone|railway_station|aqueduct|industrial)$"];
         nwr(around:${radius},${lat},${lon})["man_made"~"^(lighthouse|tower|windmill|watermill|obelisk)$"];
-        nwr(around:${radius},${lat},${lon})["building:architecture"~"art.?d[eé]co|art.?nouveau|jugendstil|modernisme|secession", "i"];
-        nwr(around:${radius},${lat},${lon})["architect"~"Guimard|Lavirotte|Sauvage|Perret|Mallet-Stevens|Jourdain|Sédille", "i"];
-        nwr(around:${radius},${lat},${lon})["artist_name"~"Banksy", "i"];
-        nwr(around:${radius},${lat},${lon})["artwork_type"~"mural|graffiti|street_art|painting", "i"];
+        nwr(around:${radius},${lat},${lon})["building:architecture"~"art.?d[eé]co|art.?nouveau|jugendstil|modernisme|secession",i];
+        nwr(around:${radius},${lat},${lon})["architect"~"Guimard|Lavirotte|Sauvage|Perret|Mallet-Stevens|Jourdain|Sédille",i];
+        nwr(around:${radius},${lat},${lon})["artist_name"~"Banksy",i];
+        nwr(around:${radius},${lat},${lon})["artwork_type"~"mural|graffiti|street_art|painting",i];
         nwr(around:${radius},${lat},${lon})["tourism"="information"]["information"="board"]["name"];
         nwr(around:${radius},${lat},${lon})["subject:wikidata"];
       );
