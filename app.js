@@ -574,7 +574,7 @@
     return mapOverpassElements(data, lat, lon, radius);
   }
 
-  // Requête Wikidata légère dédiée à l'Art déco & Art nouveau (style architectural P149 ou architectes célèbres P84)
+  // Requête Wikidata légère dédiée à l'Art déco & Art nouveau (style architectural P149, mouvement P135, ou architectes célèbres P84)
   async function fetchWikidataArtDecoNouveau(lat, lon, radiusMeters) {
     const radiusKm = Math.max(0.3, radiusMeters / 1000).toFixed(2);
     const sparql = `
@@ -588,13 +588,20 @@
           VALUES ?style { wd:Q34636 wd:Q173782 wd:Q1295040 }
           ?place wdt:P149 ?style .
         } UNION {
-          VALUES ?arch { wd:Q316437 wd:Q1379274 wd:Q1606024 wd:Q310599 wd:Q465423 wd:Q214017 wd:Q25328 }
+          VALUES ?style { wd:Q34636 wd:Q173782 wd:Q1295040 }
+          ?place wdt:P135 ?style .
+        } UNION {
+          VALUES ?arch {
+            wd:Q316437 wd:Q1379274 wd:Q1606024 wd:Q310599 wd:Q465423
+            wd:Q214017 wd:Q25328 wd:Q1445834 wd:Q2959994 wd:Q3310781
+            wd:Q3386532 wd:Q3438660 wd:Q2831325 wd:Q3261306
+          }
           ?place wdt:P84 ?arch .
         }
         OPTIONAL { ?place wdt:P18 ?image . }
         SERVICE wikibase:label { bd:serviceParam wikibase:language "fr,en". }
       }
-      LIMIT 80
+      LIMIT 300
     `;
 
     const url = `https://query.wikidata.org/sparql?format=json&query=${encodeURIComponent(sparql)}`;
@@ -716,7 +723,9 @@
       return tags.artist_name ? `Œuvre de ${tags.artist_name}` : "Œuvre de street art";
     }
     if (tags["building:architecture"]) {
-      return `Immeuble (${tags["building:architecture"].replace(/_/g, " ")})`;
+      const addr = [tags["addr:housenumber"], tags["addr:street"]].filter(Boolean).join(" ");
+      const style = tags["building:architecture"].replace(/_/g, " ");
+      return addr ? `Immeuble (${style}) — ${addr}` : `Immeuble (${style})`;
     }
     if (tags.amenity === "fountain") return "Fontaine";
     if (tags.tourism === "viewpoint") return "Point de vue";
