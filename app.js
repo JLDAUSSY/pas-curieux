@@ -117,8 +117,11 @@
   const detailTitle = document.getElementById("detail-title");
   const detailSubtitle = document.getElementById("detail-subtitle");
   const detailFacts = document.getElementById("detail-facts");
+  const detailDescriptionBox = document.getElementById("detail-description-box");
   const detailDescription = document.getElementById("detail-description");
   const detailLinks = document.getElementById("detail-links");
+  const optWikiEn = document.getElementById("opt-wiki-en");
+  const optWikiDe = document.getElementById("opt-wiki-de");
 
   // --- Initialisation ---
   let introTimer = null;
@@ -278,6 +281,17 @@
       renderResults();
     });
 
+    if (optWikiEn) {
+      optWikiEn.addEventListener("change", () => {
+        if (state.lat !== null && state.lon !== null) fetchCuriosities();
+      });
+    }
+    if (optWikiDe) {
+      optWikiDe.addEventListener("change", () => {
+        if (state.lat !== null && state.lon !== null) fetchCuriosities();
+      });
+    }
+
     document.querySelectorAll(".tab-btn").forEach((tab) => {
       tab.addEventListener("click", () => {
         const view = tab.dataset.view;
@@ -416,25 +430,30 @@
     );
     updateMapOrigin();
 
-    const [osmResult, wikiFrResult, wikiEnResult, wikiDeResult] = await Promise.allSettled([
+    const useEn = optWikiEn ? optWikiEn.checked : true;
+    const useDe = optWikiDe ? optWikiDe.checked : false;
+
+    const tasks = [
       fetchOverpassPOIs(state.lat, state.lon, radius),
       fetchWikipediaGeoPOIs(state.lat, state.lon, radius, "fr"),
-      fetchWikipediaGeoPOIs(state.lat, state.lon, radius, "en"),
-      fetchWikipediaGeoPOIs(state.lat, state.lon, radius, "de"),
-    ]);
+    ];
+    if (useEn) tasks.push(fetchWikipediaGeoPOIs(state.lat, state.lon, radius, "en"));
+    if (useDe) tasks.push(fetchWikipediaGeoPOIs(state.lat, state.lon, radius, "de"));
+
+    const results = await Promise.allSettled(tasks);
+    const [osmResult, wikiFrResult, ...extraWikiResults] = results;
 
     const combined = [];
-    if (wikiFrResult.status === "fulfilled") combined.push(...wikiFrResult.value);
-    if (wikiEnResult.status === "fulfilled") combined.push(...wikiEnResult.value);
-    if (wikiDeResult.status === "fulfilled") combined.push(...wikiDeResult.value);
-    if (osmResult.status === "fulfilled") combined.push(...osmResult.value);
+    if (wikiFrResult?.status === "fulfilled") combined.push(...wikiFrResult.value);
+    for (const r of extraWikiResults) {
+      if (r.status === "fulfilled") combined.push(...r.value);
+    }
+    if (osmResult?.status === "fulfilled") combined.push(...osmResult.value);
 
     state.pois = deduplicatePOIs(combined);
     renderResults();
 
-    const anySuccess = [osmResult, wikiFrResult, wikiEnResult, wikiDeResult].some(
-      (r) => r.status === "fulfilled"
-    );
+    const anySuccess = results.some((r) => r.status === "fulfilled");
     if (!anySuccess) {
       setStatus(
         "Les serveurs OpenStreetMap/Wikipédia sont momentanément injoignables. Réessayez dans quelques secondes."
@@ -454,7 +473,10 @@
         nwr(around:${radius},${lat},${lon})["amenity"~"^(place_of_worship|fountain|theatre|arts_centre)$"];
         nwr(around:${radius},${lat},${lon})["historic"~"^(monument|memorial|castle|manor|palace|ruins|archaeological_site|tower|fort|chapel|church|wayside_cross|wayside_shrine|bunker|milestone|railway_station|aqueduct|industrial)$"];
         nwr(around:${radius},${lat},${lon})["man_made"~"^(lighthouse|tower|windmill|watermill|obelisk)$"];
-        nwr(around:${radius},${lat},${lon})["building:architecture"~"^(art_deco|art_nouveau|jugendstil|modernisme|secession)$"];
+        nwr(around:${radius},${lat},${lon})["building:architecture"~"art.?d[eé]co|art.?nouveau|jugendstil|modernisme|secession", "i"];
+        nwr(around:${radius},${lat},${lon})["architect"~"Guimard|Lavirotte|Sauvage|Perret|Mallet-Stevens|Jourdain|Sédille", "i"];
+        nwr(around:${radius},${lat},${lon})["artist_name"~"Banksy", "i"];
+        nwr(around:${radius},${lat},${lon})["artwork_type"~"mural|graffiti|street_art|painting", "i"];
         nwr(around:${radius},${lat},${lon})["tourism"="information"]["information"="board"]["name"];
         nwr(around:${radius},${lat},${lon})["subject:wikidata"];
       );
@@ -531,11 +553,21 @@
 
   function classifyOsmTags(tags) {
     if (
-      /art_deco|art_nouveau|jugendstil|modernisme|secession/i.test(
+      /art.?d[eé]co|art.?nouveau|jugendstil|modernisme|secession/i.test(
         tags["building:architecture"] || ""
-      )
+      ) ||
+      /guimard|lavirotte|sauvage|mallet-stevens|auguste perret/i.test(tags.architect || "") ||
+      /art d[eé]co|art nouveau|guimard/i.test(tags.name || "")
     ) {
       return "art_deco_nouveau";
+    }
+    if (
+      /banksy/i.test(tags.artist_name || tags.name || tags.description || "") ||
+      /mural|graffiti|street_art|installation|painting/i.test(tags.artwork_type || "") ||
+      (tags.tourism === "artwork" &&
+        /mural|fresque|street art|graffiti/i.test(`${tags.name || ""} ${tags.description || ""}`))
+    ) {
+      return "street_art";
     }
     if (
       tags.tourism === "museum" ||
@@ -553,12 +585,6 @@
       /^(railway_station|aqueduct|industrial|mine|mill)$/.test(tags.historic || "")
     ) {
       return "industrial";
-    }
-    if (
-      tags.tourism === "artwork" &&
-      /^(mural|graffiti|street_art|installation|painting)$/.test(tags.artwork_type || "")
-    ) {
-      return "street_art";
     }
     if (
       tags.amenity === "place_of_worship" ||
@@ -663,17 +689,17 @@
   }
 
   function matchCategoryKeywords(text) {
-    if (/art déco|art deco|art nouveau|hector guimard|jugendstil|sécession|majorelle|castel béranger/.test(text)) {
+    if (/art déco|art deco|art nouveau|hector guimard|guimard|lavirotte|henri sauvage|mallet-stevens|auguste perret|jugendstil|sécession|majorelle|castel béranger|style nouille|modern style/.test(text)) {
       return "art_deco_nouveau";
+    }
+    if (/street art|fresque murale|art urbain|graffiti|mural|banksy|peinture murale/.test(text)) {
+      return "street_art";
     }
     if (/archéologique|archaeological|vestige|ruines|ruins|thermes|amphithéâtre|oppidum|dolmen|menhir|mégalithe/.test(text)) {
       return "archaeology";
     }
     if (/moulin|windmill|phare|lighthouse|viaduc|ancienne gare|manufacture|patrimoine industriel|écluse|haut fourneau|aqueduc/.test(text)) {
       return "industrial";
-    }
-    if (/street art|fresque murale|art urbain|graffiti|mural/.test(text)) {
-      return "street_art";
     }
     if (/plaque commémorative|stolperstein/.test(text)) {
       return "memory_plaque";
@@ -704,6 +730,13 @@
   }
 
   function classifyWikipediaPage(title, desc, extract) {
+    const allText = `${title} ${desc} ${extract}`.toLowerCase();
+    if (/art déco|art deco|art nouveau|hector guimard|lavirotte|jugendstil|sécession|majorelle/.test(allText)) {
+      return "art_deco_nouveau";
+    }
+    if (/banksy|street art|graffiti|fresque murale|art urbain/.test(allText)) {
+      return "street_art";
+    }
     const head = `${title} ${desc}`.toLowerCase();
     return (
       matchCategoryKeywords(head) ||
@@ -869,8 +902,13 @@
     detailImage.alt = poi.name;
 
     renderFacts(poi);
-    detailDescription.textContent =
-      poi.description || "Recherche d'informations complémentaires sur Wikipédia / Wikidata...";
+    if (poi.description) {
+      detailDescription.textContent = poi.description;
+      detailDescriptionBox.classList.remove("hidden");
+    } else {
+      detailDescription.textContent = "";
+      detailDescriptionBox.classList.add("hidden");
+    }
 
     btnDirections.href = `https://www.openstreetmap.org/directions?engine=fossgis_osrm_foot&route=${state.lat}%2C${state.lon}%3B${poi.lat}%2C${poi.lon}`;
 
@@ -883,9 +921,10 @@
 
     if (enriched.extract) {
       detailDescription.textContent = enriched.extract;
+      detailDescriptionBox.classList.remove("hidden");
     } else if (!poi.description) {
-      detailDescription.textContent =
-        "Aucune notice encyclopédique détaillée n'est disponible pour ce lieu dans les bases ouvertes, mais vous pouvez consulter sa fiche sur OpenStreetMap ou proposer une description sur Wikipédia.";
+      detailDescription.textContent = "";
+      detailDescriptionBox.classList.add("hidden");
     }
 
     if (enriched.imageUrl) {
