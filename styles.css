@@ -142,7 +142,7 @@ body {
   background: transparent;
   display: flex;
   flex-direction: column;
-  justify-content: center;
+  justify-content: flex-start;
   position: relative;
 }
 
@@ -221,13 +221,14 @@ body {
 }
 
 .intro-brand-footer {
+  flex: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   text-align: center;
   gap: 0.55rem;
-  padding: 1.15rem 1rem 1.35rem;
+  padding: 1.5rem 1rem 2rem;
   background: transparent;
   color: var(--intro-text);
 }
