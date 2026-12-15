@@ -161,12 +161,24 @@ body {
   background: #ffffff;
 }
 
+.intro-top-half {
+  flex: 1;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2.5rem 0.75rem 0.5rem;
+  min-height: 0;
+}
+
 .intro-visual {
   position: relative;
   width: 100%;
   aspect-ratio: 16 / 9;
-  max-height: 58dvh;
+  max-height: 100%;
   overflow: hidden;
+  border-radius: 14px;
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.12);
   background: var(--intro-card-bg);
 }
 
@@ -222,13 +234,15 @@ body {
 
 .intro-brand-footer {
   flex: 1;
+  width: 100%;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   text-align: center;
   gap: 0.55rem;
-  padding: 1.5rem 1rem 2rem;
+  padding: 0.5rem 1rem 1.5rem;
   background: transparent;
   color: var(--intro-text);
 }
@@ -438,7 +452,7 @@ body {
 
   .intro-visual {
     aspect-ratio: 16 / 10;
-    max-height: 48dvh;
+    max-height: 100%;
   }
 
   .intro-monument-img {
