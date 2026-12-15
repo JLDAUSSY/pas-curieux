@@ -7,10 +7,15 @@
   const CATEGORIES = [
     { id: "person_house", label: "Maisons de personnalités", icon: "🏠", color: "#d97706" },
     { id: "architecture", label: "Architecture", icon: "🏛️", color: "#2563eb" },
+    { id: "art_deco_nouveau", label: "Art déco & Art nouveau", icon: "✨", color: "#0d9488" },
     { id: "church", label: "Églises & édifices", icon: "⛪", color: "#7c3aed" },
     { id: "monument", label: "Monuments & statues", icon: "🗿", color: "#dc2626" },
+    { id: "street_art", label: "Street art & œuvres", icon: "🎨", color: "#ec4899" },
     { id: "fountain", label: "Fontaines", icon: "⛲", color: "#0891b2" },
     { id: "museum", label: "Musées & culture", icon: "🎭", color: "#db2777" },
+    { id: "industrial", label: "Patrimoine industriel", icon: "⚙️", color: "#64748b" },
+    { id: "archaeology", label: "Vestiges & archéologie", icon: "🏺", color: "#a16207" },
+    { id: "memory_plaque", label: "Plaques & mémoire", icon: "🪧", color: "#78350f" },
     { id: "viewpoint", label: "Points de vue & parcs", icon: "🌿", color: "#16a34a" },
   ];
 
@@ -447,8 +452,9 @@
       (
         nwr(around:${radius},${lat},${lon})["tourism"~"^(museum|gallery|artwork|viewpoint|attraction)$"];
         nwr(around:${radius},${lat},${lon})["amenity"~"^(place_of_worship|fountain|theatre|arts_centre)$"];
-        nwr(around:${radius},${lat},${lon})["historic"~"^(monument|memorial|castle|manor|palace|ruins|archaeological_site|tower|fort|chapel|church|wayside_cross|wayside_shrine|bunker|milestone)$"];
-        nwr(around:${radius},${lat},${lon})["man_made"~"^(lighthouse|tower|windmill|obelisk)$"];
+        nwr(around:${radius},${lat},${lon})["historic"~"^(monument|memorial|castle|manor|palace|ruins|archaeological_site|tower|fort|chapel|church|wayside_cross|wayside_shrine|bunker|milestone|railway_station|aqueduct|industrial)$"];
+        nwr(around:${radius},${lat},${lon})["man_made"~"^(lighthouse|tower|windmill|watermill|obelisk)$"];
+        nwr(around:${radius},${lat},${lon})["building:architecture"~"^(art_deco|art_nouveau|jugendstil|modernisme|secession)$"];
         nwr(around:${radius},${lat},${lon})["tourism"="information"]["information"="board"]["name"];
         nwr(around:${radius},${lat},${lon})["subject:wikidata"];
       );
@@ -525,13 +531,34 @@
 
   function classifyOsmTags(tags) {
     if (
+      /art_deco|art_nouveau|jugendstil|modernisme|secession/i.test(
+        tags["building:architecture"] || ""
+      )
+    ) {
+      return "art_deco_nouveau";
+    }
+    if (
       tags.tourism === "museum" ||
       tags.tourism === "gallery" ||
       tags.amenity === "theatre" ||
-      tags.amenity === "arts_centre" ||
-      tags.historic === "archaeological_site"
+      tags.amenity === "arts_centre"
     ) {
       return "museum";
+    }
+    if (/^(archaeological_site|ruins|roman_road|tumulus)$/.test(tags.historic || "")) {
+      return "archaeology";
+    }
+    if (
+      /^(lighthouse|windmill|watermill)$/.test(tags.man_made || "") ||
+      /^(railway_station|aqueduct|industrial|mine|mill)$/.test(tags.historic || "")
+    ) {
+      return "industrial";
+    }
+    if (
+      tags.tourism === "artwork" &&
+      /^(mural|graffiti|street_art|installation|painting)$/.test(tags.artwork_type || "")
+    ) {
+      return "street_art";
     }
     if (
       tags.amenity === "place_of_worship" ||
@@ -541,9 +568,13 @@
     }
     if (tags.amenity === "fountain") return "fountain";
     if (
+      /^(plaque|blue_plaque|stolpersteine)$/.test(tags.memorial || "") ||
+      (tags.tourism === "information" && tags.information === "board")
+    ) {
+      return "memory_plaque";
+    }
+    if (
       tags["subject:wikidata"] ||
-      tags.memorial === "plaque" ||
-      tags.memorial === "blue_plaque" ||
       (tags.name && /maison de |maison natal|atelier de /i.test(tags.name))
     ) {
       return "person_house";
@@ -632,6 +663,21 @@
   }
 
   function matchCategoryKeywords(text) {
+    if (/art déco|art deco|art nouveau|hector guimard|jugendstil|sécession|majorelle|castel béranger/.test(text)) {
+      return "art_deco_nouveau";
+    }
+    if (/archéologique|archaeological|vestige|ruines|ruins|thermes|amphithéâtre|oppidum|dolmen|menhir|mégalithe/.test(text)) {
+      return "archaeology";
+    }
+    if (/moulin|windmill|phare|lighthouse|viaduc|ancienne gare|manufacture|patrimoine industriel|écluse|haut fourneau|aqueduc/.test(text)) {
+      return "industrial";
+    }
+    if (/street art|fresque murale|art urbain|graffiti|mural/.test(text)) {
+      return "street_art";
+    }
+    if (/plaque commémorative|stolperstein/.test(text)) {
+      return "memory_plaque";
+    }
     if (/musée|museum|galerie|gallery|théâtre|theater|opéra|opera|bibliothèque|library|conservatoire|pinacothèque|palais de la découverte|grand palais|petit palais/.test(text)) {
       return "museum";
     }
@@ -677,7 +723,17 @@
       } else {
         // Fusionner OSM + Wikipédia pour garder la meilleure catégorie et les textes/images
         const preferOsmCat =
-          item.source === "OpenStreetMap" && ["museum", "church", "fountain"].includes(item.category);
+          item.source === "OpenStreetMap" &&
+          [
+            "museum",
+            "church",
+            "fountain",
+            "art_deco_nouveau",
+            "street_art",
+            "industrial",
+            "archaeology",
+            "memory_plaque",
+          ].includes(item.category);
         byKey.set(key, {
           ...existing,
           ...item,
