@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pas Curieux — by JLDApps 2026</title>
+  <meta name="description" content="Découvrez les maisons de personnalités, monuments, églises et architectures remarquables à distance de marche autour de vous." />
+  <meta name="theme-color" content="#1f6feb" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="apple-touch-icon" href="assets/jldapps-logo.png" />
+  <link rel="icon" type="image/png" href="assets/jldapps-logo.png" />
+
+  <!-- Leaflet CSS -->
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+    crossorigin=""
+  />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Séquence d'introduction au lancement -->
+  <div id="intro-overlay" class="intro-overlay" role="dialog" aria-modal="true" aria-label="Introduction Pas Curieux">
+    <div class="intro-stage">
+      <button id="btn-skip-intro" class="btn btn-ghost intro-skip" type="button">
+        Passer l'intro →
+      </button>
+
+      <div class="intro-visual">
+        <img id="intro-monument-img" src="assets/monuments/eiffel.jpg" alt="Monument emblématique" class="intro-monument-img" />
+        <div class="intro-speech-bubble">
+          <span>🤔 Quel est ce monument ?</span>
+        </div>
+      </div>
+
+      <div class="intro-brand-footer">
+        <strong class="intro-title-hero">Pas Curieux</strong>
+        <div class="intro-sub-row">
+          <img src="assets/jldapps-logo.png" alt="Logo JLDApps" class="intro-logo" />
+          <span class="intro-byline">by JLDApps 2026</span>
+        </div>
+      </div>
+    </div>
+
+    <a
+      href="https://mail.google.com/mail/?view=cm&fs=1&to=aquacheckjld@gmail.com&su=Pas%20Curieux"
+      target="_blank"
+      rel="noopener noreferrer"
+      class="intro-mailto-btn"
+      aria-label="Envoyer un e-mail via Gmail à aquacheckjld@gmail.com"
+      title="Contacter via Gmail (aquacheckjld@gmail.com)"
+    >
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="2" y="4" width="20" height="16" rx="2"></rect>
+        <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"></path>
+      </svg>
+    </a>
+  </div>
+
+  <header class="app-header">
+    <div class="header-brand">
+      <img src="assets/jldapps-logo.png" alt="Logo JLDApps" class="brand-logo" />
+      <div>
+        <h1>Pas Curieux</h1>
+        <p class="subtitle">by JLDApps 2026 · Le patrimoine à portée de pas</p>
+      </div>
+    </div>
+    <div class="header-actions">
+      <button id="btn-geolocate" class="btn btn-primary" type="button">
+        <span aria-hidden="true">📍</span> Me géolocaliser
+      </button>
+    </div>
+  </header>
+
+  <main class="app-layout">
+    <!-- Panneau de contrôles -->
+    <section class="controls-panel" aria-label="Paramètres de recherche">
+      <div class="control-group">
+        <button id="btn-geolocate-panel" class="btn btn-primary controls-geolocate-btn" type="button">
+          <span aria-hidden="true">📍</span> Me géolocaliser maintenant
+        </button>
+      </div>
+
+      <div class="control-group">
+        <label for="city-search" class="control-label">Ou choisir un point de départ</label>
+        <form id="search-form" class="search-row">
+          <input
+            id="city-search"
+            type="search"
+            placeholder="Adresse ou ville (ex: Vieux Lyon)"
+            autocomplete="off"
+          />
+          <button type="submit" class="btn btn-secondary">Aller</button>
+        </form>
+        <div class="demo-cities" aria-label="Villes de démonstration">
+          <span class="demo-label">Démo :</span>
+          <button type="button" class="chip chip-demo" data-lat="48.8530" data-lon="2.3499" data-name="Paris — Notre-Dame / Quartier Latin">Paris</button>
+          <button type="button" class="chip chip-demo" data-lat="45.7625" data-lon="4.8273" data-name="Vieux Lyon">Lyon</button>
+          <button type="button" class="chip chip-demo" data-lat="44.8378" data-lon="-0.5792" data-name="Bordeaux — Centre">Bordeaux</button>
+          <button type="button" class="chip chip-demo" data-lat="43.5297" data-lon="5.4474" data-name="Aix-en-Provence">Aix-en-Provence</button>
+        </div>
+      </div>
+
+      <div class="control-group">
+        <div class="slider-header">
+          <label for="walk-minutes" class="control-label">Distance à pied</label>
+          <output id="walk-output" for="walk-minutes" class="walk-badge">15 min (~1 125 m)</output>
+        </div>
+        <input
+          id="walk-minutes"
+          type="range"
+          min="5"
+          max="45"
+          step="5"
+          value="15"
+        />
+        <div class="slider-ticks" aria-hidden="true">
+          <span>5 min</span>
+          <span>15 min</span>
+          <span>30 min</span>
+          <span>45 min</span>
+        </div>
+      </div>
+
+      <div class="control-group">
+        <div class="categories-header">
+          <span class="control-label">Curiosités à afficher</span>
+          <button id="btn-toggle-all" type="button" class="link-btn">Tout décocher</button>
+        </div>
+        <div id="category-filters" class="category-grid" role="group" aria-label="Catégories de curiosités">
+          <!-- Injecté dynamiquement par app.js -->
+        </div>
+      </div>
+
+      <div class="status-bar" aria-live="polite">
+        <span id="status-text">Cliquez sur « Me géolocaliser » ou choisissez une ville de démo.</span>
+      </div>
+    </section>
+
+    <!-- Zone Résultats : Carte + Liste -->
+    <section class="results-workspace" aria-label="Résultats">
+      <div class="view-tabs" role="tablist" aria-label="Mode d'affichage">
+        <button id="tab-split" class="tab-btn active" type="button" role="tab" aria-selected="true" data-view="split">Carte &amp; Liste</button>
+        <button id="tab-list" class="tab-btn" type="button" role="tab" aria-selected="false" data-view="list">Liste</button>
+        <button id="tab-map" class="tab-btn" type="button" role="tab" aria-selected="false" data-view="map">Carte</button>
+      </div>
+
+      <div id="results-container" class="results-container view-split">
+        <div class="map-wrapper">
+          <div id="map" aria-label="Carte des curiosités"></div>
+        </div>
+
+        <div class="list-wrapper">
+          <div class="list-header">
+            <h2 id="results-count">0 curiosité trouvée</h2>
+            <select id="sort-select" aria-label="Trier les résultats">
+              <option value="distance">Plus proche d'abord</option>
+              <option value="category">Par catégorie</option>
+              <option value="richness">Les plus documentées</option>
+            </select>
+          </div>
+          <ul id="poi-list" class="poi-list">
+            <li class="empty-state">
+              <p>Aucune recherche lancée pour le moment.</p>
+              <p class="muted">Activez votre position ou sélectionnez un point de départ pour explorer les alentours.</p>
+            </li>
+          </ul>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="app-footer">
+    <div class="footer-brand">
+      <img src="assets/jldapps-logo.png" alt="Logo JLDApps" class="footer-logo" />
+      <span><strong>Pas Curieux</strong> by JLDApps 2026</span>
+    </div>
+    <button id="btn-replay-intro" class="link-btn" type="button">🎬 Revoir l'intro</button>
+  </footer>
+
+  <!-- Page / Modale détaillée d'une curiosité -->
+  <dialog id="detail-dialog" class="detail-dialog" aria-labelledby="detail-title">
+    <div class="detail-shell">
+      <header class="detail-topbar">
+        <button id="btn-close-detail" class="btn btn-ghost" type="button">
+          ← Retour à la liste
+        </button>
+        <div class="detail-topbar-actions">
+          <button id="btn-speak" class="btn btn-secondary" type="button" title="Écouter la description">
+            🔊 Écouter
+          </button>
+          <a id="btn-directions" class="btn btn-primary" href="#" target="_blank" rel="noopener noreferrer">
+            🚶 Y aller
+          </a>
+        </div>
+      </header>
+
+      <article class="detail-content">
+        <div id="detail-hero" class="detail-hero hidden">
+          <img id="detail-image" src="" alt="" loading="lazy" />
+        </div>
+
+        <div class="detail-meta-row">
+          <span id="detail-category-badge" class="category-pill"></span>
+          <span id="detail-distance-badge" class="distance-pill"></span>
+        </div>
+
+        <h2 id="detail-title">Titre de la curiosité</h2>
+        <p id="detail-subtitle" class="detail-subtitle"></p>
+
+        <div id="detail-facts" class="detail-facts"></div>
+
+        <div id="detail-description-box" class="detail-description-box">
+          <p id="detail-description">Chargement des informations détaillées...</p>
+        </div>
+
+        <footer class="detail-links" id="detail-links"></footer>
+      </article>
+    </div>
+  </dialog>
+
+  <!-- Leaflet JS -->
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+    crossorigin=""
+  ></script>
+  <script src="app.js" defer></script>
+</body>
+</html>
