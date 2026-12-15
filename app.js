@@ -434,8 +434,7 @@
     const useDe = optWikiDe ? optWikiDe.checked : false;
 
     const tasks = [
-      fetchOverpassPOIs(state.lat, state.lon, radius),
-      fetchOverpassSpecializedPOIs(state.lat, state.lon, radius),
+      fetchAllOverpassPOIs(state.lat, state.lon, radius),
       fetchWikidataArtDecoNouveau(state.lat, state.lon, radius),
       fetchWikipediaGeoPOIs(state.lat, state.lon, radius, "fr"),
     ];
@@ -443,7 +442,7 @@
     if (useDe) tasks.push(fetchWikipediaGeoPOIs(state.lat, state.lon, radius, "de"));
 
     const results = await Promise.allSettled(tasks);
-    const [osmResult, osmSpecResult, wdArtResult, wikiFrResult, ...extraWikiResults] = results;
+    const [osmResult, wdArtResult, wikiFrResult, ...extraWikiResults] = results;
 
     const combined = [];
     if (wikiFrResult?.status === "fulfilled") combined.push(...wikiFrResult.value);
@@ -451,7 +450,6 @@
       if (r.status === "fulfilled") combined.push(...r.value);
     }
     if (osmResult?.status === "fulfilled") combined.push(...osmResult.value);
-    if (osmSpecResult?.status === "fulfilled") combined.push(...osmSpecResult.value);
     if (wdArtResult?.status === "fulfilled") combined.push(...wdArtResult.value);
 
     state.pois = deduplicatePOIs(combined);
@@ -536,6 +534,23 @@
     return pois;
   }
 
+  // Exécuter les 2 requêtes Overpass séquentiellement pour éviter les erreurs 429 (limite de requêtes simultanées)
+  async function fetchAllOverpassPOIs(lat, lon, radius) {
+    const [general, specialized] = await Promise.allSettled([
+      fetchOverpassPOIs(lat, lon, radius),
+      new Promise((resolve) => setTimeout(resolve, 250)).then(() =>
+        fetchOverpassSpecializedPOIs(lat, lon, radius)
+      ),
+    ]);
+    const out = [];
+    if (general.status === "fulfilled") out.push(...general.value);
+    if (specialized.status === "fulfilled") out.push(...specialized.value);
+    if (general.status === "rejected" && specialized.status === "rejected") {
+      throw new Error("Overpass unavailable");
+    }
+    return out;
+  }
+
   async function fetchOverpassPOIs(lat, lon, radius) {
     const query = `
       [out:json][timeout:14];
@@ -601,7 +616,7 @@
         OPTIONAL { ?place wdt:P18 ?image . }
         SERVICE wikibase:label { bd:serviceParam wikibase:language "fr,en". }
       }
-      LIMIT 300
+      LIMIT 400
     `;
 
     const url = `https://query.wikidata.org/sparql?format=json&query=${encodeURIComponent(sparql)}`;
